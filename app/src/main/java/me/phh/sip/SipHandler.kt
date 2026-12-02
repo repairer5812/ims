@@ -185,7 +185,6 @@ class SipHandler(val ctxt: Context) {
             SipMethod.CANCEL -> handleCancel(msg, writer)
             SipMethod.ACK -> handleAck(msg)
             SipMethod.BYE -> handleBye(msg, writer)
-            SipMethod.UPDATE -> handleUpdate(msg, writer)
             else -> requestCb?.invoke(msg) ?: 200
         }
         if(status == 0) return true
@@ -398,6 +397,7 @@ class SipHandler(val ctxt: Context) {
 
         setResponseCallback(registerHeaders["call-id"]!![0], ::registerCallback)
         setRequestCallback(SipMethod.MESSAGE, ::handleSms)
+        setRequestCallback(SipMethod.UPDATE, ::handleUpdate)
         handleResponse(regReply)
 
         // two ways we'll get incoming messages:
@@ -437,21 +437,20 @@ class SipHandler(val ctxt: Context) {
             try {
                 val bufferIn = ByteArray(128 * 1024)
                 val dgramPacketIn = DatagramPacket(bufferIn, bufferIn.size)
+                val writer = ByteArrayOutputStream()
                 while (true) {
                     dgramPacketIn.length = bufferIn.size
                     serverSocketUdp.socket.receive(dgramPacketIn)
                     Rlog.d(TAG, "Received dgram packet")
                     val baIs = ByteArrayInputStream(dgramPacketIn.data, dgramPacketIn.offset, dgramPacketIn.length)
                     val reader = baIs.sipReader()
-                    val peer = dgramPacketIn.socketAddress
-                    val writer = object : OutputStream() {
-                        override fun write(value: Int) = write(byteArrayOf(value.toByte()))
-
-                        override fun write(bytes: ByteArray) {
-                            serverSocketUdp.socket.send(DatagramPacket(bytes, bytes.size, peer))
-                        }
-                    }
                     while (parseMessage(reader, writer)) { }
+                    val writerOut = writer.toByteArray()
+                    // Use the client IPsec path for responses on LG U+.
+                    if (writerOut.isNotEmpty()) {
+                        synchronized(socket.gWriter()) { socket.gWriter().write(writerOut) }
+                    }
+                    writer.reset()
                 }
             } catch(t: Throwable) {
                 Rlog.d(TAG, "Got exception in UDP server socket", t)
@@ -709,6 +708,10 @@ class SipHandler(val ctxt: Context) {
             headers.dialogTag("to") == call.callHeaders.dialogTag("to") &&
             headers.dialogTag("from") == call.callHeaders.dialogTag("from")
 
+    // The UDP receive loop buffers its writer until dispatch returns.
+    private fun callTransactionWriter(writer: OutputStream): OutputStream =
+        if (socket is SipConnectionUdp) socket.gWriter() else writer
+
     private fun sendCallResponse(reply: SipResponse, writer: OutputStream = socket.gWriter()) {
         Rlog.d(TAG, "Sending $reply")
         synchronized(writer) { writer.write(reply.toByteArray()) }
@@ -862,7 +865,7 @@ class SipHandler(val ctxt: Context) {
         val rseq = rack[0].toInt()
         if (rseq != incoming.pendingRseq && rseq !in incoming.acknowledgedRseqs) return 481
 
-        sendCallResponse(SipResponse(200, "OK", request.responseHeaders()), writer)
+        sendCallResponse(SipResponse(200, "OK", request.responseHeaders()), callTransactionWriter(writer))
         if (rseq == incoming.pendingRseq) {
             incoming.pendingRseq = null
             incoming.acknowledgedRseqs += rseq
@@ -872,7 +875,7 @@ class SipHandler(val ctxt: Context) {
     }
 
     @Synchronized
-    private fun handleUpdate(request: SipRequest, writer: OutputStream): Int {
+    fun handleUpdate(request: SipRequest): Int {
         val call = currentCall ?: return 481
         if (callStopped.get() || request.headers["call-id"] != call.callHeaders["call-id"]) return 481
         val incoming = if (call.outgoing) null else incomingInvite ?: return 481
@@ -880,7 +883,7 @@ class SipHandler(val ctxt: Context) {
         if (request.body.isEmpty()) return 200
         incoming?.updateResponse?.let {
             if (it.headers["cseq"] == request.headers["cseq"]) {
-                sendCallResponse(it, writer)
+                sendCallResponse(it)
                 return 0
             }
         }
@@ -908,7 +911,7 @@ class SipHandler(val ctxt: Context) {
         val headers = request.responseHeaders() + ("content-type" to listOf("application/sdp"))
         val response = SipResponse(200, "OK",
             if (precondition) headers + ("require" to listOf("precondition")) else headers, mySdp)
-        sendCallResponse(response, writer)
+        sendCallResponse(response)
         incoming?.updateResponse = response
         if (incoming != null && precondition) {
             incoming.peerReady = peerReady
@@ -948,7 +951,7 @@ class SipHandler(val ctxt: Context) {
         if (call.outgoing || request.headers["call-id"] != call.callHeaders["call-id"] ||
             request.headers["cseq"]?.firstOrNull() != "$inviteCseq CANCEL") return 481
         val headers = request.responseHeaders() + ("to" to call.callHeaders.getValue("to"))
-        sendCallResponse(SipResponse(200, "OK", headers), writer)
+        sendCallResponse(SipResponse(200, "OK", headers), callTransactionWriter(writer))
         val incoming = incomingInvite
         if (!callStopped.get() && incoming?.accepted == false) {
             val response = SipResponse(487, "Request Terminated", call.callHeaders)
@@ -962,7 +965,7 @@ class SipHandler(val ctxt: Context) {
     private fun handleBye(request: SipRequest, writer: OutputStream): Int {
         val id = SipDialogId.fromPeerRequest(request) ?: return 481
         val respond = {
-            sendCallResponse(SipResponse(200, "OK", request.responseHeaders()), writer)
+            sendCallResponse(SipResponse(200, "OK", request.responseHeaders()), callTransactionWriter(writer))
         }
         val pending = incomingFinals[id.callId]
         val crossing = terminationTransactions.crossingBye(id) {
@@ -1350,10 +1353,13 @@ class SipHandler(val ctxt: Context) {
     We probably need to keep sending UPDATE-s regularly to keep alive
      */
 
+    // LG U+ (MCC 450) rejects national numbers sent with the 3GPP phone-context
+    // (400 after early media), so send them as global E.164 numbers.
     private fun callTargetUri(number: String): String {
         val digits = number.filter { it.isDigit() || it == '+' }
         return when {
             digits.startsWith("+") -> "tel:$digits"
+            mcc == "450" && digits.startsWith("0") -> "tel:+82${digits.drop(1)}"
             else -> "tel:$digits;phone-context=ims.mnc$mnc.mcc$mcc.3gppnetwork.org"
         }
     }
@@ -1844,13 +1850,13 @@ a=sendrecv
         val callId = headers["call-id"]?.firstOrNull() ?: return 400
         incomingFinals[callId]?.let { incoming ->
             if (request.transactionKey() != incoming.request.transactionKey()) return 488
-            incoming.inviteResponse?.let { sendCallResponse(it, writer) }
+            incoming.inviteResponse?.let { sendCallResponse(it, callTransactionWriter(writer)) }
             return 0
         }
         val previous = currentCall
         if (previous != null && previous.callHeaders["call-id"]?.firstOrNull() == callId) {
             if (previous.callHeaders["cseq"] != headers["cseq"]) return 488
-            incomingInvite?.inviteResponse?.let { sendCallResponse(it, writer) }
+            incomingInvite?.inviteResponse?.let { sendCallResponse(it) }
             return 0
         }
         if ((previous != null && !callStopped.get()) || outgoingInvite != null) return 486
@@ -1877,7 +1883,7 @@ a=sendrecv
         val peerReady = "curr:qos local sendrecv" in offer.attributes
         val taggedHeaders = headers + ("to" to listOf("$to;tag=${randomBytes(6).toHex()}"))
         val dialog = SipDialog.incoming(request, taggedHeaders) ?: return 400
-        val responseWriter = writer
+        val responseWriter = callTransactionWriter(writer)
         val incoming = IncomingInvite(request, dialog, responseWriter, caller, precondition, requires100rel, peerReady, rseq)
         sendCallResponse(SipResponse(100, "Trying", taggedHeaders), responseWriter)
 
