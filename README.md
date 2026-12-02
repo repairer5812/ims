@@ -25,7 +25,7 @@ LineageOS 20, with Magisk and LG U+ in Korea.
 
 1. Set the Android SDK path in `local.properties` or the Android SDK environment.
 2. Run `scripts/build-magisk-zip.sh -PnoRnnoise` from the repository.
-3. In Magisk, install `out/phh-ims-volte-1.0.zip` from storage.
+3. In Magisk, install `out/phh-ims-volte-1.0.zip` from storage. A prebuilt zip is attached to the [v1.0 release](https://github.com/repairer5812/ims/releases/tag/v1.0).
 4. Reboot and wait for the module to register the IMS service for SIM slot 0.
 
 For a build with RNNoise, initialize `app/jni/rnnoise` with
@@ -50,7 +50,14 @@ configures slot 0 and its watchdog checks IPv6 UDP bindings.
 
 ## Submitted upstream
 
-- [PR links pending]
+- [#36](https://github.com/phhusson/ims/pull/36) Close the incoming SDP expression
+- [#37](https://github.com/phhusson/ims/pull/37) Echo the RP-DATA reference in SMS acknowledgements
+- [#38](https://github.com/phhusson/ims/pull/38) Report supported MMTEL features to Android
+- [#39](https://github.com/phhusson/ims/pull/39) Serialize SDP with CRLF and keep the local answer
+- [#40](https://github.com/phhusson/ims/pull/40) Allow calls without the RNNoise JNI library
+- [#41](https://github.com/phhusson/ims/pull/41) Acknowledge final INVITE failure responses
+- [#42](https://github.com/phhusson/ims/pull/42) Pack AMR-NB RTP by frame type and bound codec input
+- [#43](https://github.com/phhusson/ims/pull/43) Track SIP call dialogs through answer and teardown
 
 ## License and credit
 

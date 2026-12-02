@@ -24,7 +24,7 @@
 
 1. `local.properties` 또는 Android SDK 환경 변수에 SDK 경로를 설정한다.
 2. 저장소에서 `scripts/build-magisk-zip.sh -PnoRnnoise`를 실행한다.
-3. Magisk에서 `out/phh-ims-volte-1.0.zip`을 선택해 설치한다.
+3. Magisk에서 `out/phh-ims-volte-1.0.zip`을 선택해 설치한다. 빌드한 zip은 [v1.0 릴리스](https://github.com/repairer5812/ims/releases/tag/v1.0)에도 있다.
 4. 재부팅하고 모듈이 첫 번째 SIM 슬롯에 IMS 서비스를 등록할 때까지 기다린다.
 
 잡음 제거 기능을 포함하려면 `git submodule update --init app/jni/rnnoise`로
@@ -49,7 +49,14 @@ AOSP 빌드 설정도 사용할 수 있다.
 
 ## 원본 프로젝트에 제출한 변경
 
-- [PR 링크 추가 예정]
+- [#36](https://github.com/phhusson/ims/pull/36) Close the incoming SDP expression
+- [#37](https://github.com/phhusson/ims/pull/37) Echo the RP-DATA reference in SMS acknowledgements
+- [#38](https://github.com/phhusson/ims/pull/38) Report supported MMTEL features to Android
+- [#39](https://github.com/phhusson/ims/pull/39) Serialize SDP with CRLF and keep the local answer
+- [#40](https://github.com/phhusson/ims/pull/40) Allow calls without the RNNoise JNI library
+- [#41](https://github.com/phhusson/ims/pull/41) Acknowledge final INVITE failure responses
+- [#42](https://github.com/phhusson/ims/pull/42) Pack AMR-NB RTP by frame type and bound codec input
+- [#43](https://github.com/phhusson/ims/pull/43) Track SIP call dialogs through answer and teardown
 
 ## 라이선스와 원작자
 
